@@ -34,4 +34,4 @@ runs:
       shell: bash
       env:
         VPN_COUNTRY: ${{ inputs.country }}
-      run: sudo -E python3 -u "${{ github.action_path }}/vpn_connect.py"
+      run: sudo script -q -e -c "python3 -u '${{ github.action_path }}/vpn_connect.py'" /dev/null
