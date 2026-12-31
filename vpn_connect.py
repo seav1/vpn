@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""从 VPN Gate 拉取节点并自动连接（单节点重试 + 实时日志输出）。"""
+"""从 VPN Gate 拉取节点并自动连接（单节点重试 + 独立 tail 实时日志）。"""
 import base64
 import csv
 import os
@@ -14,6 +14,8 @@ COUNTRY = os.getenv("VPN_COUNTRY", "JP").upper()
 MAX_TRY = int(os.getenv("VPN_MAX_TRY", "10"))
 NODE_RETRIES = int(os.getenv("VPN_NODE_RETRIES", "1"))  # 除首次外的重试次数，默认 1 -> 最多 2 次
 VERIFY_URL = os.getenv("VPN_VERIFY_URL", "https://api.ipify.org")
+PROBE_ROUNDS = int(os.getenv("VPN_PROBE_ROUNDS", "10"))
+PROBE_INTERVAL = float(os.getenv("VPN_PROBE_INTERVAL", "3.0"))
 
 OVPN_PATH = "/tmp/vpn.ovpn"
 LOG_PATH = "/tmp/vpn.log"
@@ -24,22 +26,6 @@ BLOCKED = re.compile(
     r"client-disconnect|auth-user-pass-verify|config)\b",
     re.IGNORECASE,
 )
-
-
-def flush_vpn_log(pos: int) -> int:
-    if not os.path.exists(LOG_PATH):
-        return pos
-    try:
-        with open(LOG_PATH, "r", encoding="utf-8", errors="ignore") as f:
-            f.seek(pos)
-            chunk = f.read()
-            new_pos = f.tell()
-        if chunk:
-            for line in chunk.splitlines():
-                print(f"[openvpn] {line}", flush=True)
-        return new_pos
-    except OSError:
-        return pos
 
 
 def write_github_output(pairs: dict[str, str]) -> None:
@@ -77,9 +63,31 @@ def servers() -> list[dict[str, str]]:
     return sorted(rows, key=lambda r: int(r.get("Score") or 0), reverse=True)
 
 
-def stop() -> None:
+def stop_openvpn() -> None:
     subprocess.run(["pkill", "-x", "openvpn"], capture_output=True)
     time.sleep(2)
+
+
+def start_tail() -> subprocess.Popen:
+    open(LOG_PATH, "a", encoding="utf-8").close()
+    return subprocess.Popen(
+        ["tail", "-n", "+1", "-F", LOG_PATH],
+        stdout=sys.stdout,
+        stderr=subprocess.STDOUT,
+    )
+
+
+def stop_tail(proc: subprocess.Popen | None) -> None:
+    if proc is None:
+        return
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+    # 给最后几行日志留出刷出时间
+    time.sleep(0.3)
 
 
 def main() -> None:
@@ -91,7 +99,6 @@ def main() -> None:
     if not candidates:
         sys.exit(f"未找到国家 {COUNTRY} 的可用节点")
 
-    log_pos = 0
     for s in candidates:
         host = s.get("HostName", "")
         ip = s.get("IP", "")
@@ -102,10 +109,9 @@ def main() -> None:
 
         total_attempts = 1 + max(0, NODE_RETRIES)
         for attempt in range(1, total_attempts + 1):
-            print(f"尝试 {host} ({ip}) [{attempt}/{total_attempts}]", flush=True)
-            stop()
+            print(f"[vpn] 尝试 {host} ({ip}) [{attempt}/{total_attempts}]", flush=True)
+            stop_openvpn()
             open(LOG_PATH, "w", encoding="utf-8").close()
-            log_pos = 0
 
             subprocess.run(
                 [
@@ -115,6 +121,7 @@ def main() -> None:
                     "--daemon",
                     "--log",
                     LOG_PATH,
+                    "--log-flush",
                     "--verb",
                     "3",
                     "--connect-retry-max",
@@ -127,20 +134,28 @@ def main() -> None:
                 check=False,
             )
 
-            for _ in range(10):
-                time.sleep(3)
-                log_pos = flush_vpn_log(log_pos)
-                now = public_ip()
-                if now and now != before:
-                    print(f"连接成功，出口 IP: {now}", flush=True)
-                    write_github_output({"ip": now, "host": host, "country": COUNTRY})
-                    return
+            tail_proc = start_tail()
+            connected_ip = ""
+            try:
+                for _ in range(PROBE_ROUNDS):
+                    time.sleep(PROBE_INTERVAL)
+                    now = public_ip()
+                    if now and now != before:
+                        connected_ip = now
+                        break
+            finally:
+                stop_tail(tail_proc)
 
-            print(f"节点 {host} 第 {attempt} 次未生效", flush=True)
+            if connected_ip:
+                print(f"[vpn] 连接成功，出口 IP: {connected_ip}", flush=True)
+                write_github_output({"ip": connected_ip, "host": host, "country": COUNTRY})
+                return
+
+            print(f"[vpn] 节点 {host} 第 {attempt} 次未生效", flush=True)
             if attempt < total_attempts:
                 time.sleep(2)
 
-        stop()
+        stop_openvpn()
 
     sys.exit("所有节点都连接失败")
 
