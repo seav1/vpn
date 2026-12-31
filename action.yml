@@ -1,0 +1,57 @@
+name: "VPN Gate Connect"
+description: "Fetch VPN Gate OpenVPN servers and connect on Linux runners"
+
+inputs:
+  country:
+    description: "CountryShort code, e.g. JP, US, KR"
+    required: false
+    default: "JP"
+  max-try:
+    description: "Maximum number of top-scored servers to try"
+    required: false
+    default: "10"
+  verify-url:
+    description: "Endpoint used to check egress IPv4"
+    required: false
+    default: "https://api.ipify.org"
+  install-openvpn:
+    description: "Install openvpn via apt-get if missing"
+    required: false
+    default: "true"
+
+outputs:
+  ip:
+    description: "Egress IP after connecting"
+    value: ${{ steps.connect.outputs.ip }}
+  host:
+    description: "Connected VPN Gate HostName"
+    value: ${{ steps.connect.outputs.host }}
+  country:
+    description: "Country code used"
+    value: ${{ steps.connect.outputs.country }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install OpenVPN
+      if: inputs.install-openvpn == 'true'
+      shell: bash
+      run: |
+        if ! command -v openvpn >/dev/null 2>&1; then
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq openvpn curl
+        fi
+
+    - name: Connect VPN Gate
+      id: connect
+      shell: bash
+      env:
+        VPN_COUNTRY: ${{ inputs.country }}
+        VPN_MAX_TRY: ${{ inputs.max-try }}
+        VPN_VERIFY_URL: ${{ inputs.verify-url }}
+      run: sudo -E python3 "${{ github.action_path }}/vpn_connect.py" connect
+
+    - name: Disconnect VPN Gate (post)
+      if: always()
+      shell: bash
+      run: sudo python3 "${{ github.action_path }}/vpn_connect.py" disconnect
