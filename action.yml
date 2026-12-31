@@ -50,8 +50,3 @@ runs:
         VPN_MAX_TRY: ${{ inputs.max-try }}
         VPN_VERIFY_URL: ${{ inputs.verify-url }}
       run: sudo -E python3 "${{ github.action_path }}/vpn_connect.py" connect
-
-    - name: Disconnect VPN Gate (post)
-      if: always()
-      shell: bash
-      run: sudo python3 "${{ github.action_path }}/vpn_connect.py" disconnect
