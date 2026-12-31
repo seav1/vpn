@@ -86,7 +86,6 @@ def stop_tail(proc: subprocess.Popen | None) -> None:
             proc.wait(timeout=3)
         except subprocess.TimeoutExpired:
             proc.kill()
-    # 给最后几行日志留出刷出时间
     time.sleep(0.3)
 
 
@@ -121,7 +120,6 @@ def main() -> None:
                     "--daemon",
                     "--log",
                     LOG_PATH,
-                    "--log-flush",
                     "--verb",
                     "3",
                     "--connect-retry-max",
