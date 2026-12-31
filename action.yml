@@ -6,18 +6,6 @@ inputs:
     description: "CountryShort code, e.g. JP, US, KR"
     required: false
     default: "JP"
-  max-try:
-    description: "Maximum number of top-scored servers to try"
-    required: false
-    default: "10"
-  verify-url:
-    description: "Endpoint used to check egress IPv4"
-    required: false
-    default: "https://api.ipify.org"
-  install-openvpn:
-    description: "Install openvpn via apt-get if missing"
-    required: false
-    default: "true"
 
 outputs:
   ip:
@@ -34,7 +22,6 @@ runs:
   using: "composite"
   steps:
     - name: Install OpenVPN
-      if: inputs.install-openvpn == 'true'
       shell: bash
       run: |
         if ! command -v openvpn >/dev/null 2>&1; then
@@ -47,6 +34,4 @@ runs:
       shell: bash
       env:
         VPN_COUNTRY: ${{ inputs.country }}
-        VPN_MAX_TRY: ${{ inputs.max-try }}
-        VPN_VERIFY_URL: ${{ inputs.verify-url }}
-      run: sudo -E python3 "${{ github.action_path }}/vpn_connect.py" connect
+      run: sudo -E python3 -u "${{ github.action_path }}/vpn_connect.py"
